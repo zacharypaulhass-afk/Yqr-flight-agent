@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       agent:
-        description: "Which agent to run (all, deals, or flights)"
+        description: "Which agent to run (all, deals, flights, or travel)"
         required: false
         default: "all"
         type: choice
@@ -15,6 +15,7 @@ on:
           - all
           - deals
           - flights
+          - travel
 
 permissions:
   contents: read
@@ -68,9 +69,21 @@ jobs:
           TZ: America/Regina
         run: python -u flight_agent.py
 
-      - name: Fail job if either agent failed
-        if: steps.deals.outcome == 'failure' || steps.flights.outcome == 'failure'
+      - name: Run travel_deals_agent.py
+        id: travel
+        if: ${{ inputs.agent == '' || inputs.agent == 'all' || inputs.agent == 'travel' }}
+        continue-on-error: true
+        env:
+          SERPAPI_KEY: ${{ secrets.SERPAPI_KEY }}
+          EMAIL_USER: ${{ secrets.EMAIL_USER }}
+          EMAIL_PASS: ${{ secrets.EMAIL_PASS }}
+          TZ: America/Regina
+        run: python -u travel_deals_agent.py
+
+      - name: Fail job if any agent failed
+        if: steps.deals.outcome == 'failure' || steps.flights.outcome == 'failure' || steps.travel.outcome == 'failure'
         run: |
           echo "deals_agent.py outcome: ${{ steps.deals.outcome }}"
           echo "flight_agent.py outcome: ${{ steps.flights.outcome }}"
+          echo "travel_deals_agent.py outcome: ${{ steps.travel.outcome }}"
           exit 1
