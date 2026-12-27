@@ -1,6 +1,8 @@
 name: YQR Travel Agent
 
 on:
+  schedule:
+    - cron: "0 14 * * 1" # Weekly Monday 14:00 UTC (8:00 AM CST in Regina)
   workflow_dispatch:
     inputs:
       agent:
@@ -49,6 +51,7 @@ jobs:
 
       - name: Run travel deals agent
         env:
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
           SERPAPI_KEY: ${{ secrets.SERPAPI_KEY }}
           EMAIL_USER: ${{ secrets.EMAIL_USER }}
           EMAIL_PASS: ${{ secrets.EMAIL_PASS }}
