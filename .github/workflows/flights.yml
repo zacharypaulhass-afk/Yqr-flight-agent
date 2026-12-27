@@ -50,6 +50,8 @@ jobs:
       - name: Run travel deals agent
         env:
           SERPAPI_KEY: ${{ secrets.SERPAPI_KEY }}
+          EMAIL_USER: ${{ secrets.EMAIL_USER }}
+          EMAIL_PASS: ${{ secrets.EMAIL_PASS }}
           AGENT: ${{ inputs.agent }}
           DESTINATION: ${{ inputs.destination }}
           OUTBOUND_DATE: ${{ inputs.outbound_date }}
