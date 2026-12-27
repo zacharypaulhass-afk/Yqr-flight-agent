@@ -3,23 +3,75 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>YQR Travel Agent</title>
+  <title>YQR Custom Travel Search</title>
   <style>
-    body { font-family: system-ui, sans-serif; max-width: 440px; margin: 24px auto; padding: 0 16px; background: #0f172a; color: #f8fafc; }
-    h1 { font-size: 1.35rem; margin-bottom: 16px; }
-    label { display: block; margin: 12px 0 4px; font-size: 0.9rem; color: #cbd5e1; }
-    input[type="text"], input[type="date"] { width: 100%; box-sizing: border-box; padding: 10px; border-radius: 8px; border: 1px solid #334155; background: #1e293b; color: #f8fafc; font-size: 1rem; }
-    .row { display: flex; align-items: center; gap: 8px; margin-top: 14px; }
-    button { width: 100%; margin-top: 20px; padding: 12px; border: 0; border-radius: 8px; background: #3b82f6; color: #fff; font-size: 1rem; font-weight: 600; cursor: pointer; }
-    button:disabled { opacity: 0.6; }
-    #status { margin-top: 14px; font-size: 0.9rem; min-height: 1.2em; }
+    * { box-sizing: border-box; }
+    body {
+      font-family: system-ui, -apple-system, sans-serif;
+      max-width: 440px;
+      margin: 24px auto;
+      padding: 0 16px;
+      background: #0f172a;
+      color: #f8fafc;
+    }
+    h1 { font-size: 1.35rem; margin: 0 0 18px; }
+    label {
+      display: block;
+      margin: 14px 0 6px;
+      font-size: 0.9rem;
+      color: #cbd5e1;
+    }
+    input[type="text"],
+    input[type="date"] {
+      width: 100%;
+      padding: 11px 12px;
+      border-radius: 8px;
+      border: 1px solid #334155;
+      background: #1e293b;
+      color: #f8fafc;
+      font-size: 1rem;
+    }
+    .row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin-top: 16px;
+    }
+    .row input[type="checkbox"] {
+      width: 18px;
+      height: 18px;
+      accent-color: #3b82f6;
+    }
+    .row label { margin: 0; font-size: 0.95rem; color: #f8fafc; }
+    button {
+      width: 100%;
+      margin-top: 22px;
+      padding: 13px;
+      border: 0;
+      border-radius: 8px;
+      background: #3b82f6;
+      color: #fff;
+      font-size: 1rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    button:disabled { opacity: 0.6; cursor: not-allowed; }
+    #status {
+      margin-top: 16px;
+      font-size: 0.92rem;
+      line-height: 1.4;
+      min-height: 1.4em;
+      color: #e2e8f0;
+    }
+    .ok { color: #4ade80 !important; }
+    .err { color: #f87171 !important; }
   </style>
 </head>
 <body>
   <h1>YQR Custom Travel Search</h1>
   <form id="searchForm">
     <label for="destination">Destination airport code (e.g. CUN, PVR, OGG)</label>
-    <input id="destination" type="text" maxlength="4" placeholder="CUN" required />
+    <input id="destination" type="text" maxlength="4" placeholder="PVR" autocomplete="off" required />
 
     <label for="outbound">Outbound date</label>
     <input id="outbound" type="date" required />
@@ -28,44 +80,59 @@
     <input id="return" type="date" required />
 
     <div class="row">
-      <input id="nonstop" type="checkbox" />
-      <label for="nonstop" style="margin:0;">Nonstop only</label>
+      <input id="nonstop" type="checkbox" checked />
+      <label for="nonstop">Nonstop only</label>
     </div>
 
     <button id="submitBtn" type="submit">Run Search</button>
-    <div id="status"></div>
+    <div id="status" role="status" aria-live="polite"></div>
   </form>
 
   <script>
     const WORKER_URL = "https://yqr-travel-dispatch.zachary-paul-hass.workers.dev";
     const form = document.getElementById("searchForm");
-    const status = document.getElementById("status");
+    const statusEl = document.getElementById("status");
     const btn = document.getElementById("submitBtn");
 
     form.addEventListener("submit", async (e) => {
       e.preventDefault();
+      const destination = document.getElementById("destination").value.trim().toUpperCase();
+      const outbound_date = document.getElementById("outbound").value;
+      const return_date = document.getElementById("return").value;
+      const nonstop_only = document.getElementById("nonstop").checked;
+
+      statusEl.className = "";
+      if (return_date && outbound_date && return_date < outbound_date) {
+        statusEl.className = "err";
+        statusEl.textContent = "Return date must be on or after the outbound date.";
+        return;
+      }
+
       btn.disabled = true;
-      status.textContent = "Triggering search…";
+      statusEl.textContent = "Triggering search…";
 
       try {
         const res = await fetch(WORKER_URL, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            destination: document.getElementById("destination").value.trim().toUpperCase(),
-            outbound_date: document.getElementById("outbound").value,
-            return_date: document.getElementById("return").value,
-            nonstop_only: document.getElementById("nonstop").checked,
+            destination,
+            outbound_date,
+            return_date,
+            nonstop_only,
           }),
         });
         const data = await res.json().catch(() => ({}));
         if (res.ok && data.ok) {
-          status.textContent = "Triggered! Check GitHub Actions in a moment.";
+          statusEl.className = "ok";
+          statusEl.textContent = "Triggered! Check GitHub Actions in a moment.";
         } else {
-          status.textContent = `Error (${res.status}): could not trigger workflow.`;
+          statusEl.className = "err";
+          statusEl.textContent = `Worker responded with status ${res.status}. Check GITHUB_TOKEN permissions and workflow name.`;
         }
       } catch (err) {
-        status.textContent = "Network/CORS error. Double-check ALLOWED_ORIGIN on the Worker.";
+        statusEl.className = "err";
+        statusEl.textContent = "Network/CORS error. Double-check ALLOWED_ORIGIN on the Worker (exact text: https://zacharypaulhass-afk.github.io) and try toggling Brave Shields off.";
       } finally {
         btn.disabled = false;
       }
