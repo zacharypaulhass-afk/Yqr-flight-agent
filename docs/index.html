@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>YQR Travel Agent</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 440px; margin: 24px auto; padding: 0 16px; background: #0f172a; color: #f8fafc; }
+    h1 { font-size: 1.35rem; margin-bottom: 16px; }
+    label { display: block; margin: 12px 0 4px; font-size: 0.9rem; color: #cbd5e1; }
+    input[type="text"], input[type="date"] { width: 100%; box-sizing: border-box; padding: 10px; border-radius: 8px; border: 1px solid #334155; background: #1e293b; color: #f8fafc; font-size: 1rem; }
+    .row { display: flex; align-items: center; gap: 8px; margin-top: 14px; }
+    button { width: 100%; margin-top: 20px; padding: 12px; border: 0; border-radius: 8px; background: #3b82f6; color: #fff; font-size: 1rem; font-weight: 600; cursor: pointer; }
+    button:disabled { opacity: 0.6; }
+    #status { margin-top: 14px; font-size: 0.9rem; min-height: 1.2em; }
+  </style>
+</head>
+<body>
+  <h1>YQR Custom Travel Search</h1>
+  <form id="searchForm">
+    <label for="destination">Destination airport code (e.g. CUN, PVR, OGG)</label>
+    <input id="destination" type="text" maxlength="4" placeholder="CUN" required />
+
+    <label for="outbound">Outbound date</label>
+    <input id="outbound" type="date" required />
+
+    <label for="return">Return date</label>
+    <input id="return" type="date" required />
+
+    <div class="row">
+      <input id="nonstop" type="checkbox" />
+      <label for="nonstop" style="margin:0;">Nonstop only</label>
+    </div>
+
+    <button id="submitBtn" type="submit">Run Search</button>
+    <div id="status"></div>
+  </form>
+
+  <script>
+    const WORKER_URL = "https://yqr-travel-dispatch.zachary-paul-hass.workers.dev";
+    const form = document.getElementById("searchForm");
+    const status = document.getElementById("status");
+    const btn = document.getElementById("submitBtn");
+
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      btn.disabled = true;
+      status.textContent = "Triggering search…";
+
+      try {
+        const res = await fetch(WORKER_URL, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            destination: document.getElementById("destination").value.trim().toUpperCase(),
+            outbound_date: document.getElementById("outbound").value,
+            return_date: document.getElementById("return").value,
+            nonstop_only: document.getElementById("nonstop").checked,
+          }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (res.ok && data.ok) {
+          status.textContent = "Triggered! Check GitHub Actions in a moment.";
+        } else {
+          status.textContent = `Error (${res.status}): could not trigger workflow.`;
+        }
+      } catch (err) {
+        status.textContent = "Network/CORS error. Double-check ALLOWED_ORIGIN on the Worker.";
+      } finally {
+        btn.disabled = false;
+      }
+    });
+  </script>
+</body>
+</html>
