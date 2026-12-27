@@ -95,7 +95,7 @@ def parse_redtag_result(title, link, snippet, guests=GUESTS, max_total_cad=MAX_S
 
 def fetch_redtag_packages():
     seen, cards, plain = set(), [], ["=== REDTAG.CA ALL-INCLUSIVE (7-8 DAYS) ==="]
-    for label, q in REDTAG_SEARCHES:
+    for label, q in RETAG_SEARCHES:
         try:
             rows = api_get({
                 "engine": "google",
@@ -132,15 +132,16 @@ def fetch_redtag_packages():
             plain.append(f"- [{label}] {m['title']} | {m['days']} | {price_tag}{origin_tag}\n  {m['link']}")
 
         if matched:
-            lis = "".join(
-                f'<li><a href="{html.escape(m["link"])}">{html.escape(m["title"])}</a> '
-                f'<b>({html.escape(m["days"])}, '
-                f'{html.escape(f"${m[\'pp\']:,} PP" if m["pp"] else "Check site")})</b>'
-                f'{" <em>(verify YQR)</em>" if not m["origin_ok"] else ""}'
-                f'<br><small>{html.escape(m["snippet"])}</small></li>'
-                for m in matched[:4]
-            )
-            cards.append(f'<details open><summary><b>{html.escape(label)}</b> ({len(matched)})</summary><ul>{lis}</ul></details>')
+            lis = []
+            for m in matched[:4]:
+                pp_text = f"${m['pp']:,} PP" if m["pp"] else "Check site"
+                verify_html = "" if m["origin_ok"] else " <em>(verify YQR)</em>"
+                lis.append(
+                    f'<li><a href="{html.escape(m["link"])}">{html.escape(m["title"])}</a> '
+                    f'<b>({html.escape(m["days"])}, {html.escape(pp_text)})</b>{verify_html}'
+                    f'<br><small>{html.escape(m["snippet"])}</small></li>'
+                )
+            cards.append(f'<details open><summary><b>{html.escape(label)}</b> ({len(matched)})</summary><ul>{"".join(lis)}</ul></details>')
 
     section_html = (
         f'<section><h2>RedTag All-Inclusive (7-8 Days, &le;${MAX_SOUTH_CAD:,})</h2>'
@@ -223,7 +224,10 @@ def main():
             if not hits:
                 continue
             best_p = hits[0][0]
-            rows_html = "".join(f'<li><b>${p:,} CAD</b> - {html.escape(air)} ({st} stop{"s" if st != 1 else ""})</li>' for p, air, st in hits)
+            rows_html = "".join(
+                f'<li><b>${p:,} CAD</b> - {html.escape(air)} ({st} stop{"s" if st != 1 else ""})</li>'
+                for p, air, st in hits
+            )
             plain.append(f"- {city} ({code}): from ${best_p:,} CAD ({dep_i} to {ret_i})")
             rcards.append(
                 f'<details><summary><b>{html.escape(city)}</b> - from ${best_p:,} CAD</summary>'
