@@ -12,27 +12,47 @@ params = {
     "currency": "CAD",
     "gl": "ca",
     "hl": "en",
-    "travel_duration": "2",
+    "travel_duration": "2",  # 1 = Weekend, 2 = 1 week, 3 = 2 weeks
     "api_key": os.environ["SERPAPI_KEY"],
 }
 
 res = requests.get(url, params=params).json()
 destinations = res.get("destinations", [])
 
-valid_deals = [d for d in destinations if d.get("flight_price")]
-top_deals = sorted(valid_deals, key=lambda x: x["flight_price"])[:10]
+# Keep only flights with a valid price and sort cheapest first
+valid_deals = sorted(
+    [d for d in destinations if d.get("flight_price")],
+    key=lambda x: x["flight_price"]
+)
 
-lines = ["Top 1-Week Flight Deals from Regina (YQR) - Next 6 Months:\n"]
-for d in top_deals:
-    lines.append(
-        f"• {d['name']}, {d['country']} — ${d['flight_price']} CAD\n"
-        f"  Dates: {d['start_date']} to {d['end_date']} | {d['airline']} ({d['number_of_stops']} stops)\n"
-        f"  Book: {d['link']}\n"
-    )
+# Split into USA and International (outside Canada & USA)
+usa_deals = [d for d in valid_deals if d.get("country") == "United States"][:8]
+intl_deals = [
+    d for d in valid_deals
+    if d.get("country") not in ("Canada", "United States")
+][:8]
+
+def format_section(title, deals):
+    section = [f"=== {title} ===\n"]
+    if not deals:
+        section.append("No deals found for this category.\n")
+        return section
+    for d in deals:
+        section.append(
+            f"• {d['name']}, {d['country']} — ${d['flight_price']} CAD\n"
+            f"  Dates: {d['start_date']} to {d['end_date']} | {d['airline']} ({d['number_of_stops']} stops)\n"
+            f"  Book: {d['link']}\n"
+        )
+    return section
+
+lines = ["✈️ 1-Week Flight Deals from Regina (YQR) — Next 6 Months\n"]
+lines.extend(format_section("TOP USA DEALS", usa_deals))
+lines.append("\n")
+lines.extend(format_section("TOP INTERNATIONAL DEALS", intl_deals))
 
 msg = EmailMessage()
 msg.set_content("\n".join(lines))
-msg["Subject"] = "✈️ YQR Flight Deals Alert"
+msg["Subject"] = "✈️ YQR Flight Deals: USA & International"
 msg["From"] = os.environ["EMAIL_USER"]
 msg["To"] = os.environ["EMAIL_USER"]
 
