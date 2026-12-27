@@ -1,0 +1,20 @@
+name: YQR Flight Deal Agent
+on:
+  schedule:
+    - cron: '0 14 * * 2,5' # Runs every Tuesday & Friday at 8:00 AM Regina time (CST)
+  workflow_dispatch: # Allows you to click a button to run it manually anytime
+
+jobs:
+  search-and-email:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install requests
+      - env:
+          SERPAPI_KEY: ${{ secrets.SERPAPI_KEY }}
+          EMAIL_USER: ${{ secrets.EMAIL_USER }}
+          EMAIL_PASS: ${{ secrets.EMAIL_PASS }}
+        run: python flight_agent.py
