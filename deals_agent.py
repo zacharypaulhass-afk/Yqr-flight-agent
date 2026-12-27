@@ -7,6 +7,18 @@ import requests
 
 URL = "https://serpapi.com/search.json"
 
+# Brand / Retailer sitewide sales (uses standard Google Search engine)
+RETAILER_SALES = [
+    ("Adidas Canada", "site:adidas.ca sale OR outlet OR clearance OR promo code"),
+    ("Nike Canada", "site:nike.com/ca sale OR clearance OR promo"),
+    ("Sport Chek", "site:sportchek.ca sale OR clearance OR boxing week"),
+    ("Best Buy Canada", "site:bestbuy.ca sale OR clearance OR top deals"),
+    ("Canadian Tire", "site:canadiantire.ca clearance OR weekly deals OR sale"),
+    ("Costco Canada", "site:costco.ca warehouse savings OR online offers"),
+    ("Home Depot Canada", "site:homedepot.ca savings OR clearance OR special buy"),
+]
+
+# Individual product searches (uses Google Shopping engine)
 SEARCHES = [
     ("Amazon & Online Electronics", "wireless headphones earbuds bluetooth speaker"),
     ("TVs, Monitors & Gaming", "4k smart tv gaming monitor mechanical keyboard"),
@@ -17,6 +29,7 @@ SEARCHES = [
 ]
 
 MAX_PER_SECTION = 8
+MAX_RETAILER_LINKS = 2
 MIN_DISCOUNT_PCT = 40      # Rule 1: >= 40% off
 MIN_REVIEWS = 500          # Rule 2: High-traffic proxy (>= 500 reviews)
 PREFERRED_STORES = ("amazon", "best buy", "costco", "canadian tire", "walmart")
@@ -27,7 +40,6 @@ def slugify(text: str) -> str:
 
 
 def parse_reviews(value) -> int:
-    """Safely converts SerpApi review counts like 1200, '1,200', or '1.2K' to an int."""
     if value is None:
         return 0
     if isinstance(value, (int, float)):
@@ -44,10 +56,85 @@ def parse_reviews(value) -> int:
 
 
 seen_links = set()
-plain_lines = ["Canadian Retailer & Amazon Deals Digest (>= 40% Off OR Popular)\n"]
+plain_lines = ["Canadian Retailer & Amazon Deals Digest\n"]
 toc_links = []
 html_sections = []
 
+# ---------------------------------------------------------
+# 1. RETAILER & BRAND SITEWIDE SALES (Google Search engine)
+# ---------------------------------------------------------
+retailer_cards = []
+plain_lines.append("=== LIVE RETAILER & BRAND SALES ===")
+
+for brand, query in RETAILER_SALES:
+    params = {
+        "engine": "google",
+        "q": query,
+        "location": "Regina, Saskatchewan, Canada",
+        "gl": "ca",
+        "hl": "en",
+        "num": 5,
+        "api_key": os.environ["SERPAPI_KEY"],
+    }
+    try:
+        resp = requests.get(URL, params=params, timeout=20)
+        resp.raise_for_status()
+        organic = resp.json().get("organic_results", [])[:MAX_RETAILER_LINKS]
+    except Exception as exc:
+        plain_lines.append(f"• {brand}: Error fetching ({exc})")
+        continue
+
+    if not organic:
+        continue
+
+    links_html = []
+    for r in organic:
+        title = r.get("title", brand)
+        link = r.get("link", "")
+        snippet = r.get("snippet", "")
+        if not link:
+            continue
+        plain_lines.append(f"• [{brand}] {title}\n  {snippet}\n  Link: {link}")
+        links_html.append(
+            f'<div style="margin-bottom:8px;">'
+            f'<a href="{html.escape(link)}" style="color:#2563eb;font-weight:600;text-decoration:none;">'
+            f'{html.escape(title)}</a>'
+            f'<div style="color:#4b5563;font-size:12px;margin-top:2px;">{html.escape(snippet)}</div>'
+            f'</div>'
+        )
+
+    if links_html:
+        retailer_cards.append(
+            f'<details style="margin:0 0 8px;border:1px solid #e5e7eb;border-radius:8px;background:#ffffff;overflow:hidden;">'
+            f'<summary style="cursor:pointer;padding:10px 12px;font-size:14px;color:#111827;background:#eff6ff;list-style:none;">'
+            f'<strong>{html.escape(brand)}</strong>'
+            f'<span style="color:#1d4ed8;font-size:12px;font-weight:600;margin-left:8px;">{len(links_html)} sale page(s)</span>'
+            f'</summary>'
+            f'<div style="padding:10px 12px;font-size:13px;border-top:1px solid #e5e7eb;">'
+            f'{"".join(links_html)}'
+            f'</div>'
+            f'</details>'
+        )
+
+plain_lines.append("")
+if retailer_cards:
+    toc_links.append(
+        '<a href="#retailer-sales" style="display:inline-block;margin:0 8px 8px 0;'
+        'padding:6px 10px;background:#dbeafe;color:#1e40af;text-decoration:none;'
+        'border-radius:6px;font-size:13px;font-weight:600;">'
+        f'Retailer Sales ({len(retailer_cards)})</a>'
+    )
+    html_sections.append(
+        '<section id="retailer-sales" style="margin:24px 0;">'
+        '<h2 style="margin:0 0 10px;font-size:18px;color:#111827;border-bottom:2px solid #bfdbfe;padding-bottom:6px;">'
+        'Live Retailer &amp; Brand Sales</h2>'
+        f'{"".join(retailer_cards)}'
+        '</section>'
+    )
+
+# ---------------------------------------------------------
+# 2. PRODUCT DEALS (Google Shopping engine)
+# ---------------------------------------------------------
 for section_title, query in SEARCHES:
     section_id = slugify(section_title)
     params = {
@@ -56,7 +143,7 @@ for section_title, query in SEARCHES:
         "location": "Regina, Saskatchewan, Canada",
         "gl": "ca",
         "hl": "en",
-        "num": 40,  # Pull a larger pool so enough items pass the strict filter
+        "num": 40,
         "api_key": os.environ["SERPAPI_KEY"],
     }
 
@@ -97,14 +184,12 @@ for section_title, query in SEARCHES:
         is_big_discount = pct_off >= MIN_DISCOUNT_PCT
         is_popular = reviews_count >= MIN_REVIEWS
 
-        # Must meet EITHER >= 40% off OR high review count (popular/high-traffic)
         if not (is_big_discount or is_popular):
             continue
 
         source = item.get("source", "Retailer")
         is_preferred = any(store in source.lower() for store in PREFERRED_STORES)
 
-        # Rank items meeting BOTH criteria highest, then biggest discount, then preferred stores, then reviews
         score = (
             (100 if (is_big_discount and is_popular) else 0)
             + (pct_off if is_big_discount else 0)
@@ -130,7 +215,7 @@ for section_title, query in SEARCHES:
             f'<section id="{section_id}" style="margin:24px 0;">'
             f'<h2 style="margin:0 0 8px;font-size:18px;color:#111827;border-bottom:2px solid #e5e7eb;padding-bottom:6px;">'
             f'{html.escape(section_title)}</h2>'
-            f'<p style="color:#6b7280;font-size:14px;">No items matched &ge;{MIN_DISCOUNT_PCT}% off or popular ({MIN_REVIEWS}+ reviews) right now.</p>'
+            f'<p style="color:#6b7280;font-size:14px;">No items matched &ge;{MIN_DISCOUNT_PCT}% off or popular ({MIN_REVIEWS:,}+ reviews) right now.</p>'
             f'</section>'
         )
         continue
@@ -228,7 +313,7 @@ html_body = f"""\
 <body style="margin:0;padding:16px;background:#f3f4f6;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#111827;">
   <div style="max-width:680px;margin:0 auto;background:#ffffff;border-radius:10px;padding:20px;border:1px solid #e5e7eb;">
     <h1 style="margin:0 0 6px;font-size:22px;color:#111827;">Canadian Retail &amp; Amazon Deals</h1>
-    <p style="margin:0 0 14px;font-size:13px;color:#6b7280;">Localized for Regina, SK &bull; Filtered for <strong>&ge;{MIN_DISCOUNT_PCT}% off</strong> OR <strong>popular ({MIN_REVIEWS:,}+ reviews)</strong>.</p>
+    <p style="margin:0 0 14px;font-size:13px;color:#6b7280;">Localized for Regina, SK &bull; Sitewide retailer sales + products <strong>&ge;{MIN_DISCOUNT_PCT}% off</strong> or <strong>popular ({MIN_REVIEWS:,}+ reviews)</strong>.</p>
     <div style="margin-bottom:8px;">{"".join(toc_links)}</div>
     {"".join(html_sections)}
   </div>
@@ -237,7 +322,7 @@ html_body = f"""\
 """
 
 msg = EmailMessage()
-msg["Subject"] = f"Canadian Deals Alert (≥{MIN_DISCOUNT_PCT}% Off or Popular)"
+msg["Subject"] = f"Canadian Deals & Retailer Sales (≥{MIN_DISCOUNT_PCT}% Off or Popular)"
 msg["From"] = os.environ["EMAIL_USER"]
 msg["To"] = os.environ["EMAIL_USER"]
 msg.set_content("\n".join(plain_lines))
