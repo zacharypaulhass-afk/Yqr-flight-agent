@@ -66,9 +66,14 @@ def flight_dates(days_out, trip_len):
 def parse_redtag_result(title, link, snippet, guests=GUESTS, max_total_cad=MAX_SOUTH_CAD):
     blob = f"{title} {snippet}"
     lower = blob.lower()
-    if "redtag.ca" not in lower and "redtag.ca" not in link.lower():
+    link_lower = (link or "").lower()
+    if "redtag.ca" not in lower and "redtag.ca" not in link_lower:
         return None
-    if "all inclusive" not in lower and "vacation-packages" not in link and "lowest-price-calendar" not in link:
+    if (
+        "all inclusive" not in lower
+        and "vacation-packages" not in link_lower
+        and "lowest-price-calendar" not in link_lower
+    ):
         return None
 
     days_match = DAYS_RE.search(blob)
@@ -95,7 +100,7 @@ def parse_redtag_result(title, link, snippet, guests=GUESTS, max_total_cad=MAX_S
 
 def fetch_redtag_packages():
     seen, cards, plain = set(), [], ["=== REDTAG.CA ALL-INCLUSIVE (7-8 DAYS) ==="]
-    for label, q in RETAG_SEARCHES:
+    for label, q in REDTAG_SEARCHES:
         try:
             rows = api_get({
                 "engine": "google",
