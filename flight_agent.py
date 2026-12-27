@@ -4,6 +4,7 @@ from email.message import EmailMessage
 import requests
 
 # 1. Fetch open-ended deals from Regina (YQR)
+url = "https://" + "https://serpapi.com"
 params = {
     "engine": "google_travel_explore",
     "departure_id": "YQR",
@@ -14,7 +15,7 @@ params = {
     "api_key": os.environ["SERPAPI_KEY"],
 }
 
-res = requests.get("https://serpapi.com", params=params).json()
+res = requests.get(url, params=params).json()
 destinations = res.get("destinations", [])
 
 # 2. Sort by cheapest flight price and grab the top 10
@@ -37,6 +38,7 @@ msg["Subject"] = "✈️ YQR Flight Deals Alert"
 msg["From"] = os.environ["EMAIL_USER"]
 msg["To"] = os.environ["EMAIL_USER"]
 
-with smtplib.SMTP_SSL("https://gmail.com", 465) as smtp:
+smtp_host = "smtp." + "gmail.com"
+with smtplib.SMTP_SSL(smtp_host, 465) as smtp:
     smtp.login(os.environ["EMAIL_USER"], os.environ["EMAIL_PASS"])
     smtp.send_message(msg)
