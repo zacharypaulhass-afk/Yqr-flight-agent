@@ -1,89 +1,56 @@
-name: YQR Deals & Flight Agents
+name: YQR Travel Agent
 
 on:
-  schedule:
-    # 8:00 AM CST (UTC-6) = 14:00 UTC year-round (Regina / SK does not observe DST)
-    - cron: "0 14 * * *"
   workflow_dispatch:
     inputs:
       agent:
-        description: "Which agent to run (all, deals, flights, or travel)"
+        description: "Agent to run"
         required: false
-        default: "all"
-        type: choice
-        options:
-          - all
-          - deals
-          - flights
-          - travel
-
-permissions:
-  contents: read
-
-concurrency:
-  group: yqr-agents-schedule
-  cancel-in-progress: false
+        default: "travel"
+        type: string
+      destination:
+        description: "Destination airport code (e.g. CUN, PVR, OGG)"
+        required: false
+        default: ""
+        type: string
+      outbound_date:
+        description: "Outbound date (YYYY-MM-DD)"
+        required: false
+        default: ""
+        type: string
+      return_date:
+        description: "Return date (YYYY-MM-DD)"
+        required: false
+        default: ""
+        type: string
+      nonstop_only:
+        description: "Nonstop flights only"
+        required: false
+        default: false
+        type: boolean
 
 jobs:
-  run-agents:
+  run-agent:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
-
     steps:
-      - name: Checkout main branch
-        uses: actions/checkout@v7
+      - name: Check out repository
+        uses: actions/checkout@v4
 
-      - name: Set up Python 3.13
-        uses: actions/setup-python@v7
+      - name: Set up Python
+        uses: actions/setup-python@v5
         with:
-          python-version: "3.13"
+          python-version: "3.11"
 
-      - name: Install Python dependencies
+      - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          if [ -f requirements.txt ]; then
-            pip install -r requirements.txt
-          else
-            pip install requests
-          fi
+          if [ -f requirements.txt ]; then pip install -r requirements.txt; fi
 
-      - name: Run deals_agent.py
-        id: deals
-        if: ${{ inputs.agent == '' || inputs.agent == 'all' || inputs.agent == 'deals' }}
-        continue-on-error: true
+      - name: Run travel deals agent
         env:
-          SERPAPI_KEY: ${{ secrets.SERPAPI_KEY }}
-          EMAIL_USER: ${{ secrets.EMAIL_USER }}
-          EMAIL_PASS: ${{ secrets.EMAIL_PASS }}
-          TZ: America/Regina
-        run: python -u deals_agent.py
-
-      - name: Run flight_agent.py
-        id: flights
-        if: ${{ inputs.agent == '' || inputs.agent == 'all' || inputs.agent == 'flights' }}
-        continue-on-error: true
-        env:
-          SERPAPI_KEY: ${{ secrets.SERPAPI_KEY }}
-          EMAIL_USER: ${{ secrets.EMAIL_USER }}
-          EMAIL_PASS: ${{ secrets.EMAIL_PASS }}
-          TZ: America/Regina
-        run: python -u flight_agent.py
-
-      - name: Run travel_deals_agent.py
-        id: travel
-        if: ${{ inputs.agent == '' || inputs.agent == 'all' || inputs.agent == 'travel' }}
-        continue-on-error: true
-        env:
-          SERPAPI_KEY: ${{ secrets.SERPAPI_KEY }}
-          EMAIL_USER: ${{ secrets.EMAIL_USER }}
-          EMAIL_PASS: ${{ secrets.EMAIL_PASS }}
-          TZ: America/Regina
-        run: python -u travel_deals_agent.py
-
-      - name: Fail job if any agent failed
-        if: steps.deals.outcome == 'failure' || steps.flights.outcome == 'failure' || steps.travel.outcome == 'failure'
-        run: |
-          echo "deals_agent.py outcome: ${{ steps.deals.outcome }}"
-          echo "flight_agent.py outcome: ${{ steps.flights.outcome }}"
-          echo "travel_deals_agent.py outcome: ${{ steps.travel.outcome }}"
-          exit 1
+          AGENT: ${{ inputs.agent }}
+          DESTINATION: ${{ inputs.destination }}
+          OUTBOUND_DATE: ${{ inputs.outbound_date }}
+          RETURN_DATE: ${{ inputs.return_date }}
+          NONSTOP_ONLY: ${{ inputs.nonstop_only }}
+        run: python travel_deals_agent.py
