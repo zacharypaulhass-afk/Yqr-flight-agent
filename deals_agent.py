@@ -17,6 +17,8 @@ SEARCHES = [
 ]
 
 MAX_PER_SECTION = 8
+MIN_DISCOUNT_PCT = 40      # Rule 1: >= 40% off
+MIN_REVIEWS = 500          # Rule 2: High-traffic proxy (>= 500 reviews)
 PREFERRED_STORES = ("amazon", "best buy", "costco", "canadian tire", "walmart")
 
 
@@ -24,8 +26,25 @@ def slugify(text: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")
 
 
+def parse_reviews(value) -> int:
+    """Safely converts SerpApi review counts like 1200, '1,200', or '1.2K' to an int."""
+    if value is None:
+        return 0
+    if isinstance(value, (int, float)):
+        return int(value)
+    text = str(value).strip().upper().replace(",", "")
+    try:
+        if text.endswith("K"):
+            return int(float(text[:-1]) * 1000)
+        if text.endswith("M"):
+            return int(float(text[:-1]) * 1_000_000)
+        return int(float(re.sub(r"[^\d.]", "", text) or 0))
+    except ValueError:
+        return 0
+
+
 seen_links = set()
-plain_lines = ["Canadian Retailer & Amazon Deals Digest\n"]
+plain_lines = ["Canadian Retailer & Amazon Deals Digest (>= 40% Off OR Popular)\n"]
 toc_links = []
 html_sections = []
 
@@ -37,7 +56,7 @@ for section_title, query in SEARCHES:
         "location": "Regina, Saskatchewan, Canada",
         "gl": "ca",
         "hl": "en",
-        "num": 20,
+        "num": 40,  # Pull a larger pool so enough items pass the strict filter
         "api_key": os.environ["SERPAPI_KEY"],
     }
 
@@ -57,20 +76,45 @@ for section_title, query in SEARCHES:
         )
         continue
 
-    scored = []
+    qualified = []
     for item in raw_results:
         link = item.get("product_link") or item.get("link", "")
         if not link or link in seen_links:
             continue
 
-        source = item.get("source", "Retailer")
         old_price = item.get("extracted_old_price")
-        is_preferred = any(store in source.lower() for store in PREFERRED_STORES)
-        score = (2 if old_price else 0) + (1 if is_preferred else 0)
-        scored.append((score, item, link))
+        current_val = item.get("extracted_price")
+        reviews_count = parse_reviews(item.get("reviews"))
 
-    scored.sort(key=lambda x: x[0], reverse=True)
-    picked = scored[:MAX_PER_SECTION]
+        pct_off = 0
+        if (
+            isinstance(old_price, (int, float))
+            and isinstance(current_val, (int, float))
+            and old_price > current_val > 0
+        ):
+            pct_off = round((old_price - current_val) / old_price * 100)
+
+        is_big_discount = pct_off >= MIN_DISCOUNT_PCT
+        is_popular = reviews_count >= MIN_REVIEWS
+
+        # Must meet EITHER >= 40% off OR high review count (popular/high-traffic)
+        if not (is_big_discount or is_popular):
+            continue
+
+        source = item.get("source", "Retailer")
+        is_preferred = any(store in source.lower() for store in PREFERRED_STORES)
+
+        # Rank items meeting BOTH criteria highest, then biggest discount, then preferred stores, then reviews
+        score = (
+            (100 if (is_big_discount and is_popular) else 0)
+            + (pct_off if is_big_discount else 0)
+            + (10 if is_preferred else 0)
+            + min(reviews_count / 1000, 20)
+        )
+        qualified.append((score, pct_off, reviews_count, is_big_discount, is_popular, item, link))
+
+    qualified.sort(key=lambda x: x[0], reverse=True)
+    picked = qualified[:MAX_PER_SECTION]
 
     toc_links.append(
         f'<a href="#{section_id}" style="display:inline-block;margin:0 8px 8px 0;'
@@ -81,53 +125,63 @@ for section_title, query in SEARCHES:
 
     plain_lines.append(f"=== {section_title.upper()} ===")
     if not picked:
-        plain_lines.append("No items found right now.\n")
+        plain_lines.append("No items matched >=40% off or high-traffic filter right now.\n")
         html_sections.append(
             f'<section id="{section_id}" style="margin:24px 0;">'
             f'<h2 style="margin:0 0 8px;font-size:18px;color:#111827;border-bottom:2px solid #e5e7eb;padding-bottom:6px;">'
             f'{html.escape(section_title)}</h2>'
-            f'<p style="color:#6b7280;font-size:14px;">No items found right now.</p>'
+            f'<p style="color:#6b7280;font-size:14px;">No items matched &ge;{MIN_DISCOUNT_PCT}% off or popular ({MIN_REVIEWS}+ reviews) right now.</p>'
             f'</section>'
         )
         continue
 
     cards_html = []
-    for idx, (_, item, link) in enumerate(picked):
+    for idx, (_, pct_off, reviews_count, is_big_discount, is_popular, item, link) in enumerate(picked):
         seen_links.add(link)
         title = item.get("title", "Unknown Item")
         short_title = title if len(title) <= 68 else title[:65].rstrip() + "..."
         price = item.get("price", "N/A")
         old_price = item.get("extracted_old_price")
-        current_val = item.get("extracted_price")
         source = item.get("source", "Retailer")
         rating = item.get("rating")
-        reviews = item.get("reviews")
         delivery = item.get("delivery", "")
 
-        discount_badge = ""
-        discount_plain = ""
-        if old_price and current_val and old_price > current_val:
-            pct = round((old_price - current_val) / old_price * 100)
-            discount_plain = f" (Was ${old_price:.2f}, -{pct}%)"
-            discount_badge = (
+        badges_html = []
+        tags_plain = []
+
+        if pct_off > 0:
+            badges_html.append(
                 f'<span style="background:#dcfce7;color:#166534;padding:2px 6px;'
-                f'border-radius:4px;font-size:12px;font-weight:700;margin-left:6px;">-{pct}%</span>'
+                f'border-radius:4px;font-size:12px;font-weight:700;margin-left:6px;">-{pct_off}%</span>'
             )
-        elif old_price:
-            discount_plain = f" (Was ${old_price})"
+            tags_plain.append(f"-{pct_off}%")
+
+        if is_popular:
+            badges_html.append(
+                f'<span style="background:#fef3c7;color:#92400e;padding:2px 6px;'
+                f'border-radius:4px;font-size:12px;font-weight:700;margin-left:6px;">&#128293; {reviews_count:,} reviews</span>'
+            )
+            tags_plain.append(f"Popular: {reviews_count:,} reviews")
+
+        tag_suffix = f" [{' | '.join(tags_plain)}]" if tags_plain else ""
+        old_str = f" (Was ${old_price:.2f})" if isinstance(old_price, (int, float)) else ""
 
         plain_lines.append(
             f"• {title}\n"
-            f"  Price: {price}{discount_plain} at {source}\n"
+            f"  Price: {price}{old_str}{tag_suffix} at {source}\n"
             f"  Link: {link}"
         )
 
         meta_bits = [f"<strong>Store:</strong> {html.escape(source)}"]
-        if old_price:
-            meta_bits.append(f"<strong>Original Price:</strong> ${old_price:.2f}" if isinstance(old_price, (int, float)) else f"<strong>Original Price:</strong> ${html.escape(str(old_price))}")
+        if isinstance(old_price, (int, float)):
+            meta_bits.append(f"<strong>Original Price:</strong> ${old_price:.2f}")
+        elif old_price:
+            meta_bits.append(f"<strong>Original Price:</strong> ${html.escape(str(old_price))}")
         if rating:
-            review_str = f" ({reviews} reviews)" if reviews else ""
+            review_str = f" ({reviews_count:,} reviews)" if reviews_count else ""
             meta_bits.append(f"<strong>Rating:</strong> {rating}/5{review_str}")
+        elif reviews_count:
+            meta_bits.append(f"<strong>Reviews:</strong> {reviews_count:,}")
         if delivery:
             meta_bits.append(f"<strong>Shipping:</strong> {html.escape(str(delivery))}")
 
@@ -141,7 +195,7 @@ for section_title, query in SEARCHES:
             f'color:#111827;background:#f9fafb;list-style:none;">'
             f'<strong>{html.escape(short_title)}</strong>'
             f'<span style="color:#0f766e;font-weight:700;margin-left:6px;">{html.escape(str(price))}</span>'
-            f'{discount_badge}'
+            f'{"".join(badges_html)}'
             f'</summary>'
             f'<div style="padding:10px 12px;font-size:13px;color:#374151;line-height:1.5;'
             f'border-top:1px solid #e5e7eb;">'
@@ -174,7 +228,7 @@ html_body = f"""\
 <body style="margin:0;padding:16px;background:#f3f4f6;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#111827;">
   <div style="max-width:680px;margin:0 auto;background:#ffffff;border-radius:10px;padding:20px;border:1px solid #e5e7eb;">
     <h1 style="margin:0 0 6px;font-size:22px;color:#111827;">Canadian Retail &amp; Amazon Deals</h1>
-    <p style="margin:0 0 14px;font-size:13px;color:#6b7280;">Localized for Regina, SK &bull; Tap any heading below to jump, or expand a deal card for store, rating, and link details.</p>
+    <p style="margin:0 0 14px;font-size:13px;color:#6b7280;">Localized for Regina, SK &bull; Filtered for <strong>&ge;{MIN_DISCOUNT_PCT}% off</strong> OR <strong>popular ({MIN_REVIEWS:,}+ reviews)</strong>.</p>
     <div style="margin-bottom:8px;">{"".join(toc_links)}</div>
     {"".join(html_sections)}
   </div>
@@ -183,7 +237,7 @@ html_body = f"""\
 """
 
 msg = EmailMessage()
-msg["Subject"] = "Canadian Retail & Amazon Deals Alert"
+msg["Subject"] = f"Canadian Deals Alert (≥{MIN_DISCOUNT_PCT}% Off or Popular)"
 msg["From"] = os.environ["EMAIL_USER"]
 msg["To"] = os.environ["EMAIL_USER"]
 msg.set_content("\n".join(plain_lines))
