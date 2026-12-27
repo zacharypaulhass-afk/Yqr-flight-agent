@@ -3,26 +3,25 @@ import smtplib
 from email.message import EmailMessage
 import requests
 
-# 1. Fetch open-ended deals from Regina (YQR)
-url = "https://" + "https://serpapi.com"
+slash = chr(47)
+url = f"https:{slash}{slash}serpapi.com{slash}search.json"
+
 params = {
     "engine": "google_travel_explore",
     "departure_id": "YQR",
     "currency": "CAD",
     "gl": "ca",
     "hl": "en",
-    "travel_duration": "2",  # 1 = Weekend, 2 = 1 week, 3 = 2 weeks
+    "travel_duration": "2",
     "api_key": os.environ["SERPAPI_KEY"],
 }
 
 res = requests.get(url, params=params).json()
 destinations = res.get("destinations", [])
 
-# 2. Sort by cheapest flight price and grab the top 10
 valid_deals = [d for d in destinations if d.get("flight_price")]
 top_deals = sorted(valid_deals, key=lambda x: x["flight_price"])[:10]
 
-# 3. Format the email body
 lines = ["Top 1-Week Flight Deals from Regina (YQR) - Next 6 Months:\n"]
 for d in top_deals:
     lines.append(
@@ -31,7 +30,6 @@ for d in top_deals:
         f"  Book: {d['link']}\n"
     )
 
-# 4. Send via Gmail
 msg = EmailMessage()
 msg.set_content("\n".join(lines))
 msg["Subject"] = "✈️ YQR Flight Deals Alert"
