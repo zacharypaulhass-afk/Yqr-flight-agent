@@ -10,7 +10,42 @@ import requests
 
 ORIGIN = "YQR"
 SERPAPI_URL = "https://serpapi.com/search.json"
-DEFAULT_DESTINATIONS = ["CUN", "PVR", "OGG", "PHX"]
+
+# Direct provider landing pages for YQR all-inclusive packages
+PACKAGE_PROVIDERS = [
+    {
+        "name": "RedTag.ca (Regina All-Inclusive)",
+        "query": 'site:redtag.ca "all inclusive" "regina" vacation packages',
+        "url": "https://www.redtag.ca/vacation-packages/all-inclusive-vacations/regina/",
+    },
+    {
+        "name": "Sunwing (From Regina)",
+        "query": 'site:sunwing.ca "regina" all inclusive vacation packages',
+        "url": "https://www.sunwing.ca/en/promotion/packages/all-inclusive-vacation-packages/from-regina",
+    },
+    {
+        "name": "WestJet Vacations (From Regina)",
+        "query": 'site:westjet.com "all-inclusive" "regina" vacations',
+        "url": "https://www.westjet.com/book/all-inclusive-vacations-from-regina",
+    },
+    {
+        "name": "Air Canada Vacations",
+        "query": 'site:vacations.aircanada.com "all-inclusive" regina OR mexico OR caribbean',
+        "url": "https://vacations.aircanada.com/en/all-booking-options/all-inclusive",
+    },
+    {
+        "name": "Costco Travel Canada",
+        "query": 'site:costcotravel.ca "all-inclusive" mexico OR caribbean vacation packages',
+        "url": "https://www.costcotravel.ca/vacation-packages",
+    },
+]
+
+GROUPON_CITY_SLUGS = {
+    "OGG": "maui",
+    "MAUI": "maui",
+    "YQR": "regina",
+    "REGINA": "regina",
+}
 
 
 def parse_bool(value: str, default: bool = False) -> bool:
@@ -31,12 +66,6 @@ def normalize_date(value: str) -> str:
     return raw
 
 
-def default_rolling_dates() -> tuple[str, str]:
-    start = datetime.now(timezone.utc).date() + timedelta(days=30)
-    end = start + timedelta(days=7)
-    return start.strftime("%Y-%m-%d"), end.strftime("%Y-%m-%d")
-
-
 def build_google_flights_link(
     origin: str,
     destination: str,
@@ -55,6 +84,40 @@ def build_google_flights_link(
         parts.append("nonstop")
     query = quote(" ".join(parts))
     return f"https://www.google.com/travel/flights?q={query}&curr=CAD&hl=en"
+
+
+def build_groupon_link(destination: str) -> str:
+    code = (destination or "").strip().upper()
+    slug = GROUPON_CITY_SLUGS.get(code)
+    if slug:
+        return f"https://www.groupon.com/local/{slug}"
+    query = quote(f"{code or 'Regina'} deals")
+    return f"https://www.groupon.com/browse?query={query}"
+
+
+def fetch_package_deals(api_key: str, query: str, limit: int = 3) -> list[dict]:
+    params = {
+        "engine": "google",
+        "api_key": api_key,
+        "q": query,
+        "gl": "ca",
+        "hl": "en",
+        "num": limit,
+    }
+    resp = requests.get(SERPAPI_URL, params=params, timeout=45)
+    resp.raise_for_status()
+    data = resp.json()
+
+    deals = []
+    for item in (data.get("organic_results") or [])[:limit]:
+        deals.append(
+            {
+                "title": item.get("title") or "Package Deal",
+                "snippet": item.get("snippet") or "",
+                "link": item.get("link") or "",
+            }
+        )
+    return deals
 
 
 def fetch_flights(
@@ -89,7 +152,7 @@ def fetch_flights(
     return resp.json()
 
 
-def extract_options(payload: dict, limit: int = 5) -> list[dict]:
+def extract_flight_options(payload: dict, limit: int = 5) -> list[dict]:
     combined = []
     for bucket in ("best_flights", "other_flights"):
         items = payload.get(bucket) or []
@@ -134,87 +197,125 @@ def format_duration(minutes) -> str:
     return f"{h}h {m}m"
 
 
-def build_email_content(
-    is_weekly_digest: bool,
-    event_name: str,
-    agent: str,
-    destination: str,
-    outbound_date: str,
-    return_date: str,
-    nonstop_only: bool,
-    sections: list[dict],
-) -> tuple[str, str, str]:
-    trip_type = "Round-trip" if return_date else "One-way"
-    date_range = f"{outbound_date} -> {return_date}" if return_date else outbound_date
-    stop_text = "Nonstop only" if nonstop_only else "Any stops"
-
-    if is_weekly_digest:
-        subject = f"YQR Weekly Travel Digest: {ORIGIN} ({date_range})"
-    else:
-        subject = f"YQR Travel Search: {ORIGIN} -> {destination} ({date_range})"
+def build_weekly_email(provider_results: list[dict]) -> tuple[str, str, str]:
+    today_str = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    subject = f"YQR Weekly All-Inclusive Vacation Deals ({today_str})"
+    regina_groupon = build_groupon_link("YQR")
 
     text_lines = [
-        "YQR Travel Agent Report",
-        "=" * 40,
-        f"Mode:          {'Weekly Digest' if is_weekly_digest else 'Custom Search'}",
-        f"Trigger:       {event_name}",
-        f"Agent:         {agent}",
-        f"Origin:        {ORIGIN}",
-        f"Destination:   {destination or 'Default Watchlist'}",
-        f"Dates:         {date_range or 'Not specified'}",
-        f"Trip Type:     {trip_type}",
-        f"Stops Filter:  {stop_text}",
+        "YQR Weekly All-Inclusive Vacation Deals",
+        "=" * 45,
+        f"Departure: Regina ({ORIGIN})",
+        f"Local Deals (Groupon Regina): {regina_groupon}",
         "",
     ]
 
     html_parts = [
-        "<h2>YQR Travel Agent Report</h2>",
-        "<p>",
-        f"<strong>Mode:</strong> {'Weekly Digest' if is_weekly_digest else 'Custom Search'}<br>",
-        f"<strong>Route:</strong> {ORIGIN} &rarr; {html.escape(destination or 'Default Watchlist')}<br>",
-        f"<strong>Dates:</strong> {html.escape(date_range or 'Not specified')} ({trip_type})<br>",
-        f"<strong>Stops Filter:</strong> {stop_text}",
-        "</p>",
+        "<h2>YQR Weekly All-Inclusive Vacation Deals</h2>",
+        f"<p><strong>Departure:</strong> Regina ({ORIGIN})<br>",
+        f'<strong>Local Deals:</strong> <a href="{html.escape(regina_groupon)}">Groupon Regina</a></p>',
     ]
 
-    for sec in sections:
-        dest = sec["destination"]
-        link = sec["flights_url"]
-        text_lines.append(f"--- {ORIGIN} -> {dest} ({sec['mode_label']}) ---")
-        text_lines.append(f"  Google Flights: {link}")
-
+    for prov in provider_results:
+        text_lines.append(f"--- {prov['name']} ---")
+        text_lines.append(f"Direct Deal Page: {prov['url']}")
+        html_parts.append(f"<h3>{html.escape(prov['name'])}</h3>")
         html_parts.append(
-            f"<h3>{ORIGIN} &rarr; {html.escape(dest)} "
-            f"<small>({html.escape(sec['mode_label'])})</small></h3>"
-        )
-        html_parts.append(
-            f'<p><a href="{html.escape(link)}">Open search in Google Flights</a></p>'
+            f'<p><a href="{html.escape(prov["url"])}">Browse all packages on {html.escape(prov["name"])}</a></p>'
         )
 
-        if sec.get("error"):
-            text_lines.append(f"  Error: {sec['error']}")
-            html_parts.append(f"<p>Error: {html.escape(sec['error'])}</p>")
-        elif not sec["options"]:
-            text_lines.append("  - No flight options returned by SerpApi for this filter.")
-            html_parts.append("<p>No flight options returned by SerpApi for this filter.</p>")
+        if prov.get("error"):
+            text_lines.append(f"  Error: {prov['error']}")
+            html_parts.append(f"<p>Error: {html.escape(prov['error'])}</p>")
+        elif not prov["deals"]:
+            text_lines.append("  No live snippets returned; use the direct deal page above.")
+            html_parts.append("<p>No live snippets returned; use the direct deal page above.</p>")
         else:
             html_parts.append("<ul>")
-            for idx, opt in enumerate(sec["options"], start=1):
-                price_str = f"${opt['price']} CAD" if opt["price"] is not None else "Price N/A"
-                stop_label = "Nonstop" if opt["stops"] == 0 else f"{opt['stops']} stop(s)"
-                dur_str = format_duration(opt["duration_min"])
-                opt_url = opt.get("url") or link
-                text_lines.append(
-                    f"  {idx}. {price_str} | {opt['airlines']} | {stop_label} | {dur_str} | {opt_url}"
+            for deal in prov["deals"]:
+                text_lines.append(f"  - {deal['title']}")
+                if deal["snippet"]:
+                    text_lines.append(f"    {deal['snippet']}")
+                if deal["link"]:
+                    text_lines.append(f"    {deal['link']}")
+
+                link_html = (
+                    f'<a href="{html.escape(deal["link"])}">{html.escape(deal["title"])}</a>'
+                    if deal["link"]
+                    else html.escape(deal["title"])
                 )
-                html_parts.append(
-                    f'<li><strong>{html.escape(price_str)}</strong> — '
-                    f"{html.escape(opt['airlines'])} ({stop_label}, {dur_str}) — "
-                    f'<a href="{html.escape(opt_url)}">View deal</a></li>'
-                )
+                snippet_html = f"<br>{html.escape(deal['snippet'])}" if deal["snippet"] else ""
+                html_parts.append(f"<li><strong>{link_html}</strong>{snippet_html}</li>")
             html_parts.append("</ul>")
 
         text_lines.append("")
+
+    return subject, "\n".join(text_lines), "\n".join(html_parts)
+
+
+def build_custom_search_email(
+    destination: str,
+    outbound_date: str,
+    return_date: str,
+    nonstop_only: bool,
+    mode_label: str,
+    flights_url: str,
+    options: list[dict],
+    error: str = "",
+) -> tuple[str, str, str]:
+    trip_type = "Round-trip" if return_date else "One-way"
+    date_range = f"{outbound_date} -> {return_date}" if return_date else outbound_date
+    stop_text = "Nonstop only" if nonstop_only else "Any stops"
+    groupon_url = build_groupon_link(destination)
+
+    subject = f"YQR Travel Search: {ORIGIN} -> {destination} ({date_range})"
+
+    text_lines = [
+        "YQR Custom Travel Search",
+        "=" * 40,
+        f"Route:         {ORIGIN} -> {destination}",
+        f"Dates:         {date_range or 'Not specified'} ({trip_type})",
+        f"Stops Filter:  {stop_text}",
+        f"Status:        {mode_label}",
+        f"Google Flights:{flights_url}",
+        f"Groupon Local: {groupon_url}",
+        "",
+    ]
+
+    html_parts = [
+        "<h2>YQR Custom Travel Search</h2>",
+        "<p>",
+        f"<strong>Route:</strong> {ORIGIN} &rarr; {html.escape(destination)}<br>",
+        f"<strong>Dates:</strong> {html.escape(date_range or 'Not specified')} ({trip_type})<br>",
+        f"<strong>Stops Filter:</strong> {stop_text}<br>",
+        f"<strong>Status:</strong> {html.escape(mode_label)}",
+        "</p>",
+        f'<p><a href="{html.escape(flights_url)}">Open search in Google Flights</a> | '
+        f'<a href="{html.escape(groupon_url)}">Local deals on Groupon</a></p>',
+    ]
+
+    if error:
+        text_lines.append(f"Error: {error}")
+        html_parts.append(f"<p>Error: {html.escape(error)}</p>")
+    elif not options:
+        text_lines.append("No flight options returned by SerpApi for this filter.")
+        html_parts.append("<p>No flight options returned by SerpApi for this filter.</p>")
+    else:
+        html_parts.append("<ul>")
+        for idx, opt in enumerate(options, start=1):
+            price_str = f"${opt['price']} CAD" if opt["price"] is not None else "Price N/A"
+            stop_label = "Nonstop" if opt["stops"] == 0 else f"{opt['stops']} stop(s)"
+            dur_str = format_duration(opt["duration_min"])
+            opt_url = opt.get("url") or flights_url
+            text_lines.append(
+                f"  {idx}. {price_str} | {opt['airlines']} | {stop_label} | {dur_str} | {opt_url}"
+            )
+            html_parts.append(
+                f'<li><strong>{html.escape(price_str)}</strong> — '
+                f"{html.escape(opt['airlines'])} ({stop_label}, {dur_str}) — "
+                f'<a href="{html.escape(opt_url)}">View deal</a></li>'
+            )
+        html_parts.append("</ul>")
 
     return subject, "\n".join(text_lines), "\n".join(html_parts)
 
@@ -247,80 +348,46 @@ def main() -> int:
     nonstop_only = parse_bool(os.environ.get("NONSTOP_ONLY"), default=False)
 
     is_weekly_digest = (event_name == "schedule") or (agent == "weekly") or (not destination)
-    sections = []
 
     if is_weekly_digest:
-        roll_out, roll_ret = default_rolling_dates()
-        target_outbound = outbound_date or roll_out
-        target_return = return_date or roll_ret
-        outbound_date = target_outbound
-        return_date = target_return
-
-        for dest in DEFAULT_DESTINATIONS:
-            flights_url = build_google_flights_link(
-                ORIGIN, dest, target_outbound, target_return, nonstop_only
-            )
+        print(f"Running WEEKLY all-inclusive package digest for {ORIGIN}...")
+        provider_results = []
+        for prov in PACKAGE_PROVIDERS:
             try:
-                payload = fetch_flights(
-                    api_key=api_key,
-                    origin=ORIGIN,
-                    destination=dest,
-                    outbound_date=target_outbound,
-                    return_date=target_return,
-                    nonstop_only=nonstop_only,
-                )
-                options = extract_options(payload, limit=3)
-                mode_label = f"{target_outbound} -> {target_return}"
-
-                if not options and nonstop_only:
-                    fallback_payload = fetch_flights(
-                        api_key=api_key,
-                        origin=ORIGIN,
-                        destination=dest,
-                        outbound_date=target_outbound,
-                        return_date=target_return,
-                        nonstop_only=False,
-                    )
-                    fallback_options = extract_options(fallback_payload, limit=3)
-                    if fallback_options:
-                        options = fallback_options
-                        mode_label = f"{target_outbound} -> {target_return} (connecting fallback)"
-                        flights_url = build_google_flights_link(
-                            ORIGIN, dest, target_outbound, target_return, False
-                        )
-
-                sections.append(
+                deals = fetch_package_deals(api_key, prov["query"], limit=3)
+                provider_results.append(
                     {
-                        "destination": dest,
-                        "mode_label": mode_label,
-                        "flights_url": flights_url,
-                        "options": options,
+                        "name": prov["name"],
+                        "url": prov["url"],
+                        "deals": deals,
                     }
                 )
             except Exception as exc:
-                sections.append(
+                provider_results.append(
                     {
-                        "destination": dest,
-                        "mode_label": f"{target_outbound} -> {target_return}",
-                        "flights_url": flights_url,
-                        "options": [],
+                        "name": prov["name"],
+                        "url": prov["url"],
+                        "deals": [],
                         "error": str(exc),
                     }
                 )
+
+        subject, text_body, html_body = build_weekly_email(provider_results)
     else:
+        print(
+            f"Running CUSTOM search -> {ORIGIN} -> {destination} "
+            f"({outbound_date} to {return_date}, nonstop={nonstop_only})"
+        )
         flights_url = build_google_flights_link(
             ORIGIN, destination, outbound_date, return_date, nonstop_only
         )
+        error = ""
+        options = []
+        mode_label = "Nonstop only" if nonstop_only else "Any stops"
+
         if not outbound_date:
-            sections.append(
-                {
-                    "destination": destination,
-                    "mode_label": "Invalid inquiry",
-                    "flights_url": flights_url,
-                    "options": [],
-                    "error": "Outbound date was missing/empty.",
-                }
-            )
+            error = "Outbound date was missing/empty."
+            mode_label = "Invalid inquiry"
         else:
             try:
                 payload = fetch_flights(
@@ -331,9 +398,7 @@ def main() -> int:
                     return_date=return_date,
                     nonstop_only=nonstop_only,
                 )
-                options = extract_options(payload)
-                mode_label = "Nonstop only" if nonstop_only else "Any stops"
-
+                options = extract_flight_options(payload)
                 if not options and nonstop_only:
                     fallback_payload = fetch_flights(
                         api_key=api_key,
@@ -343,43 +408,27 @@ def main() -> int:
                         return_date=return_date,
                         nonstop_only=False,
                     )
-                    fallback_options = extract_options(fallback_payload)
+                    fallback_options = extract_flight_options(fallback_payload)
                     if fallback_options:
                         options = fallback_options
                         mode_label = "No nonstop found; showing connecting fallback"
                         flights_url = build_google_flights_link(
                             ORIGIN, destination, outbound_date, return_date, False
                         )
-
-                sections.append(
-                    {
-                        "destination": destination,
-                        "mode_label": mode_label,
-                        "flights_url": flights_url,
-                        "options": options,
-                    }
-                )
             except Exception as exc:
-                sections.append(
-                    {
-                        "destination": destination,
-                        "mode_label": "Search error",
-                        "flights_url": flights_url,
-                        "options": [],
-                        "error": str(exc),
-                    }
-                )
+                error = str(exc)
+                mode_label = "Search error"
 
-    subject, text_body, html_body = build_email_content(
-        is_weekly_digest=is_weekly_digest,
-        event_name=event_name,
-        agent=agent,
-        destination=destination,
-        outbound_date=outbound_date,
-        return_date=return_date,
-        nonstop_only=nonstop_only,
-        sections=sections,
-    )
+        subject, text_body, html_body = build_custom_search_email(
+            destination=destination,
+            outbound_date=outbound_date,
+            return_date=return_date,
+            nonstop_only=nonstop_only,
+            mode_label=mode_label,
+            flights_url=flights_url,
+            options=options,
+            error=error,
+        )
 
     print("\n" + text_body)
     send_email(
